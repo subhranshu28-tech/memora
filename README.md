@@ -1,10 +1,49 @@
-# Memora
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/logo-light.svg">
+    <img src="docs/logo-light.svg" alt="Memora — remember what you learn" width="380">
+  </picture>
+</p>
 
-**Spaced repetition that helps you remember what you learn.**
+<p align="center">
+  <a href="test"><img alt="Tests" src="https://img.shields.io/badge/tests-36%20passing-22c55e?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square"></a>
+  <a href="package.json"><img alt="Node.js 24+" src="https://img.shields.io/badge/node-%E2%89%A524-339933?style=flat-square&logo=nodedotjs&logoColor=white"></a>
+  <a href="package.json"><img alt="Zero runtime dependencies" src="https://img.shields.io/badge/runtime%20deps-0-6366f1?style=flat-square"></a>
+  <a href="public/manifest.webmanifest"><img alt="Installable PWA" src="https://img.shields.io/badge/PWA-installable-5a67d8?style=flat-square"></a>
+  <a href="https://github.com/subhranshu28-tech/memora/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/subhranshu28-tech/memora?style=flat-square&color=f59e0b"></a>
+</p>
+
+<p align="center">
+  <strong>Spaced repetition that helps you remember what you learn.</strong>
+</p>
 
 Memora is a local-first study app. You build decks of cards, answer them from memory, and a deterministic scheduler brings each one back just before you would forget it. Everything — decks, reviews, scheduling state — lives in a single SQLite file on your device. No account, no cloud, no subscription.
 
 Built as a real-world answer to a real-world problem: people spend hours re-reading notes they forget within days, while the techniques that actually work (active recall and spaced repetition) stay locked inside expensive or complicated tools.
+
+## Contents
+
+- [The problem](#the-problem)
+- [What it does](#what-it-does)
+- [Quick start](#quick-start)
+  - [Use it from another device](#use-it-from-another-device-on-your-network)
+  - [Environment variables](#environment-variables)
+  - [Docker](#docker)
+- [How scheduling works](#how-scheduling-works)
+- [The interface](#the-interface)
+- [API](#api)
+- [CSV format](#csv-format)
+- [Project structure](#project-structure)
+- [Testing](#testing)
+- [Deployment notes](#deployment-notes)
+- [Privacy and security](#privacy-and-security)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Architecture
 
 ```
 ┌────────────────────────────────────────────────────────────┐
@@ -55,6 +94,8 @@ Memora is deliberately small: one process, one database, one screen at a time.
 Requirements: **Node.js 24 or newer** (for the built-in `node:sqlite` module) and **pnpm**.
 
 ```bash
+git clone https://github.com/subhranshu28-tech/memora.git
+cd memora
 pnpm install
 pnpm start
 ```
@@ -211,6 +252,7 @@ memora/
 │   └── static.js             safe static file server with SPA fallback
 ├── test/                     scheduler, CSV and API integration tests
 ├── scripts/ui-smoke.mjs      boots the client in linkedom against a server
+├── docs/                     readme logo assets
 ├── data/                     SQLite database (gitignored)
 └── Dockerfile
 ```
@@ -268,6 +310,24 @@ Back up `data/memora.db` (plus `-wal`/`-shm` while running, or use the in-app JS
 - Deck sharing via signed CSV/JSON files.
 - A true FSRS scheduler as an opt-in alternative.
 - Multi-device sync with end-to-end encryption (kept optional and self-hosted).
+
+## Contributing
+
+Contributions are welcome. The project intentionally stays small and dependency-free, so please open an issue before larger changes.
+
+```bash
+pnpm install
+pnpm test
+pnpm check
+pnpm dev          # restart the server on file changes
+```
+
+Guidelines:
+
+- Keep runtime dependencies at zero; prefer Node's standard library.
+- Add a test for every scheduler or API behaviour change.
+- Keep the client build-free: plain HTML, CSS and ES modules.
+- Match the existing formatting and naming.
 
 ## License
 
