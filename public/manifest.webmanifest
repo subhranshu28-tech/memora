@@ -1,0 +1,27 @@
+{
+  "name": "Memora — spaced repetition",
+  "short_name": "Memora",
+  "description": "A local-first spaced repetition app. Build decks, study with active recall, and remember what you learn.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#090e1c",
+  "theme_color": "#090e1c",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
