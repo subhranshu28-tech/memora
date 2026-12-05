@@ -3,3 +3,8 @@ data/
 *.log
 .DS_Store
 coverage/
+.tmp/
+
+# Cloudflare Tunnel credentials and local config
+deploy/cloudflared.yml
+*.pem

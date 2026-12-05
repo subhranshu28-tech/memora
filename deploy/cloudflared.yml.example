@@ -1,0 +1,15 @@
+# Cloudflare Tunnel config for a stable custom domain.
+#
+# 1. cloudflared tunnel login
+# 2. cloudflared tunnel create memora
+# 3. cloudflared tunnel route dns memora memora.example.com
+# 4. Copy this file to ~/.cloudflared/config.yml and replace the placeholders.
+# 5. cloudflared tunnel run memora
+
+tunnel: YOUR_TUNNEL_ID
+credentials-file: /home/YOU/.cloudflared/YOUR_TUNNEL_ID.json
+
+ingress:
+  - hostname: memora.example.com
+    service: http://127.0.0.1:4321
+  - service: http_status:404

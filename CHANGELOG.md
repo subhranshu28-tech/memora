@@ -4,6 +4,16 @@ All notable changes to Memora are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] — 2026-12-05
+
+### Added
+
+- Optional HTTP Basic auth via `MEMORA_PASSWORD`, applied to the UI, API, static assets and service worker, with constant-time password comparison.
+- `scripts/serve-public.sh` (`pnpm public`) for a temporary Cloudflare quick tunnel, including the Android/Termux `proot` resolver workaround.
+- `deploy/cloudflared.yml.example` for a stable named tunnel on a custom domain.
+- "Putting it online" guide covering DigitalPlat names, Cloudflare DNS and tunnel setup.
+- Auth regression tests.
+
 ## [1.1.0] — 2026-12-05
 
 ### Performance

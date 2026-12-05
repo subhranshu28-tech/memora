@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { openDb } from './db.js';
@@ -23,13 +23,45 @@ const CSP = [
   "form-action 'self'",
 ].join('; ');
 
+/** Pull the password out of an HTTP Basic `Authorization` header. */
+function basicPassword(header) {
+  if (typeof header !== 'string' || !header.startsWith('Basic ')) return null;
+  let decoded;
+  try {
+    decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
+  } catch {
+    return null;
+  }
+  const separator = decoded.indexOf(':');
+  return separator === -1 ? null : decoded.slice(separator + 1);
+}
+
+/** Compare digests so response timing does not depend on the password. */
+function authorized(req, expected) {
+  const provided = basicPassword(req.headers.authorization);
+  if (provided === null) return false;
+  const a = createHash('sha256').update(expected).digest();
+  const b = createHash('sha256').update(provided).digest();
+  return timingSafeEqual(a, b);
+}
+
 /**
  * Build the database, router and request handler. Exported so tests can run
  * the whole app against a temporary database.
+ *
+ * Set `password` (or `MEMORA_PASSWORD`) to put the whole app behind HTTP Basic
+ * auth. Memora is single-user and has no accounts, so this is the simplest way
+ * to keep a publicly reachable instance private.
  */
-export function createApp({ dbPath = DEFAULT_DB, seed = true, publicDir = PUBLIC_DIR } = {}) {
+export function createApp({
+  dbPath = DEFAULT_DB,
+  seed = true,
+  publicDir = PUBLIC_DIR,
+  password = process.env.MEMORA_PASSWORD,
+} = {}) {
   const db = openDb(dbPath, { seed });
   const serveStatic = createStaticHandler(publicDir);
+  const authRequired = Boolean(password);
 
   const handler = async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -37,6 +69,16 @@ export function createApp({ dbPath = DEFAULT_DB, seed = true, publicDir = PUBLIC
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader('Content-Security-Policy', CSP);
+
+    if (authRequired && !authorized(req, password)) {
+      res.writeHead(401, {
+        'WWW-Authenticate': 'Basic realm="Memora", charset="UTF-8"',
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end('Authentication required.');
+      return;
+    }
 
     try {
       const pathname = new URL(req.url, 'http://localhost').pathname;

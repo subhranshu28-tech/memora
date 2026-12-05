@@ -38,6 +38,7 @@ Built as a real-world answer to a real-world problem: people spend hours re-read
 - [Project structure](#project-structure)
 - [Testing](#testing)
 - [Performance](#performance)
+- [Putting it online](#putting-it-online)
 - [Deployment notes](#deployment-notes)
 - [Privacy and security](#privacy-and-security)
 - [Roadmap](#roadmap)
@@ -124,6 +125,7 @@ Only do this on a trusted network. Memora has no login.
 | `HOST` | `127.0.0.1` | Bind address (`0.0.0.0` for LAN) |
 | `MEMORA_DB` | `data/memora.db` | SQLite database path |
 | `MEMORA_SEED` | `1` | Set to `0` to skip demo decks |
+| `MEMORA_PASSWORD` | *(unset)* | Enable HTTP Basic auth for the whole app |
 
 ### Reset the demo data
 
@@ -251,9 +253,11 @@ memora/
 │   ├── csv.js                CSV parser/serialiser
 │   ├── db.js                 schema, defaults, demo decks
 │   └── static.js             safe static file server with SPA fallback
-├── test/                     scheduler, CSV, API, static and migration tests
+├── test/                     scheduler, CSV, API, static, auth and migration tests
 ├── scripts/ui-smoke.mjs      boots the client in linkedom against a server
 ├── scripts/bench.mjs         large-library benchmark for the hot data paths
+├── scripts/serve-public.sh   local server + temporary Cloudflare tunnel
+├── deploy/                   Cloudflare Tunnel config example
 ├── docs/                     readme logo assets
 ├── data/                     SQLite database (gitignored)
 └── Dockerfile
@@ -262,13 +266,14 @@ memora/
 ## Testing
 
 ```bash
-pnpm test        # 44 unit + integration tests (node:test)
+pnpm test        # 49 unit + integration tests (node:test)
 pnpm check       # syntax-check the server and client bundles
 pnpm smoke       # full UI boot + study flow against a running server
 pnpm bench       # hot-path timings on a 20k-card / 50k-review library
+pnpm public      # temporary public URL via a Cloudflare quick tunnel
 ```
 
-`pnpm test` covers every scheduler transition, CSV edge cases, and the HTTP API end to end: CRUD, validation, daily limits, queueing, review/undo, stats, settings, import/export and backup/restore. It also checks static ETags, gzip/brotli negotiation, 304 responses, path traversal and the v1.0 → v1.1 database migration.
+`pnpm test` covers every scheduler transition, CSV edge cases, and the HTTP API end to end: CRUD, validation, daily limits, queueing, review/undo, stats, settings, import/export and backup/restore. It also checks static ETags, gzip/brotli negotiation, 304 responses, path traversal, HTTP Basic auth and the v1.0 → v1.1 database migration.
 
 The UI smoke test uses [linkedom](https://github.com/WebReflection/linkedom) as a lightweight DOM. Start the server first, then run `pnpm smoke`.
 
@@ -299,6 +304,70 @@ What changed:
 
 The database migration is automatic: Memora 1.1 opens a 1.0 database, adds `reviewed_day`, backfills it, and creates the new indexes on first start.
 
+## Putting it online
+
+Memora is single-user and ships without accounts, so **set a password before exposing it**:
+
+```bash
+MEMORA_PASSWORD='a long random passphrase' node src/server.js
+```
+
+Every route — UI, API, icons, service worker — then sits behind HTTP Basic auth. Browsers remember the credentials after the first prompt. Use a password manager and a long passphrase.
+
+### 1. Get a free name from DigitalPlat
+
+[DigitalPlat Domains](https://domain.digitalplat.org/) gives free public names such as `<name>.qzz.io`, `<name>.dpdns.org`, `<name>.us.kg`, `<name>.xx.kg` and `<name>.qd.je`.
+
+1. Create an account at <https://dash.domain.digitalplat.org/auth/register>.
+2. Claim an available name in one of the zones.
+3. Choose **external nameservers** and paste the pair Cloudflare assigns in the next step.
+
+DigitalPlat registers the name and delegates DNS — it does **not** run your Node process. You still need a machine (or tunnel) to serve Memora.
+
+### 2. Put the name on Cloudflare (free)
+
+1. Create a free Cloudflare account, then **Add a site** using the exact name you registered.
+2. Copy the two Cloudflare nameservers into the DigitalPlat dashboard.
+3. Wait for the zone to show **Active** (usually minutes).
+
+Cloudflare gives you DNS, TLS, and the tunnel endpoint without opening any inbound ports.
+
+### 3. Connect the machine with a named tunnel
+
+Install [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), start Memora, then:
+
+```bash
+cloudflared tunnel login
+cloudflared tunnel create memora
+cloudflared tunnel route dns memora memora.qzz.io
+cp deploy/cloudflared.yml.example ~/.cloudflared/config.yml
+# set the tunnel id, credentials path and hostname in config.yml
+cloudflared tunnel run memora
+```
+
+Run Memora under `systemd` or another supervisor so it restarts with the tunnel. The public site is HTTPS end to end.
+
+On Android/Termux, Go's DNS resolver cannot see Android's resolver, so run `cloudflared` through `proot`:
+
+```bash
+proot -b "$PREFIX/etc/resolv.conf:/etc/resolv.conf" \
+  cloudflared tunnel run memora
+```
+
+Keep the device awake with `termux-wake-lock` and exclude Termux from battery optimisation. A phone is fine for a personal library; for always-on use, a small VPS is steadier.
+
+### 4. Or get a temporary URL first
+
+```bash
+MEMORA_PASSWORD='…' CLOUDFLARED_BIN=/path/to/cloudflared pnpm public
+```
+
+This starts Memora and a Cloudflare quick tunnel and prints a `https://….trycloudflare.com` URL. The URL is random and changes on restart — use the named tunnel above for the real domain.
+
+### 5. Other hosts
+
+Any host that runs Node 24+ and keeps a persistent disk works. Mount a volume at `/data` so `MEMORA_DB=/data/memora.db` survives restarts: SQLite must not live on an ephemeral filesystem. Set `MEMORA_PASSWORD`, and terminate TLS at the host or a reverse proxy.
+
 ## Deployment notes
 
 Memora is a single Node process with no build step. A small VPS or a home server is enough.
@@ -322,7 +391,7 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-Put it behind a reverse proxy (Caddy, nginx) if it needs to be reachable outside the machine, and add authentication at the proxy. Memora itself is intentionally single-user and has no login.
+Put it behind a reverse proxy (Caddy, nginx) if it needs to be reachable outside the machine. Set `MEMORA_PASSWORD` (or add auth at the proxy) before exposing it; Memora is intentionally single-user and has no accounts.
 
 Back up `data/memora.db` (plus `-wal`/`-shm` while running, or use the in-app JSON export).
 
@@ -331,6 +400,7 @@ Back up `data/memora.db` (plus `-wal`/`-shm` while running, or use the in-app JS
 - No analytics, no third-party requests, no telemetry. The CSP only allows same-origin resources.
 - Request bodies are size-limited; SQL uses prepared statements; static paths are traversal-checked.
 - The server binds to `127.0.0.1` by default.
+- `MEMORA_PASSWORD` puts every route behind HTTP Basic auth. Without it, anyone who can reach the port can read and edit the library.
 - Card content is stored unencrypted in SQLite. Use full-disk encryption if the device is shared.
 
 ## Roadmap

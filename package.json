@@ -1,6 +1,6 @@
 {
   "name": "memora",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Offline-first spaced repetition that helps you remember what you learn.",
@@ -15,7 +15,8 @@
     "test": "node --test test/",
     "check": "node --check src/server.js && node --check src/app.js && node --check src/api.js && node --check src/store.js && node --check src/scheduler.js && node --check src/csv.js && node --check src/db.js && node --check src/static.js && node --check public/js/app.js && node --check public/sw.js",
     "smoke": "node scripts/ui-smoke.mjs",
-    "bench": "node scripts/bench.mjs"
+    "bench": "node scripts/bench.mjs",
+    "public": "bash scripts/serve-public.sh"
   },
   "packageManager": "pnpm@12.22.0",
   "devDependencies": {
