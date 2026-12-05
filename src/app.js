@@ -58,7 +58,11 @@ export function createApp({ dbPath = DEFAULT_DB, seed = true, publicDir = PUBLIC
     db,
     handler,
     close() {
-      db.close();
+      try {
+        db.exec('PRAGMA optimize;');
+      } finally {
+        db.close();
+      }
     },
   };
 }

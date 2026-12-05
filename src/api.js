@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import { parseCardsCsv } from './csv.js';
 import {
   StoreError,
@@ -28,25 +29,31 @@ const JSON_LIMIT = 2 * 1024 * 1024;
 
 class HttpError extends StoreError {}
 
-function json(res, status, body, headers = {}) {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(payload),
+/** Send a body, gzipping large responses when the client accepts it. */
+function send(res, status, payload, contentType, headers = {}) {
+  let body = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+  const finalHeaders = {
+    'Content-Type': contentType,
     'Cache-Control': 'no-store',
     ...headers,
-  });
-  res.end(payload);
+  };
+  const accept = String(res.req?.headers['accept-encoding'] || '');
+  if (body.length >= 1024 && /\bgzip\b/.test(accept)) {
+    body = gzipSync(body);
+    finalHeaders['Content-Encoding'] = 'gzip';
+    finalHeaders.Vary = 'Accept-Encoding';
+  }
+  finalHeaders['Content-Length'] = body.length;
+  res.writeHead(status, finalHeaders);
+  res.end(body);
+}
+
+function json(res, status, body, headers = {}) {
+  send(res, status, JSON.stringify(body), 'application/json; charset=utf-8', headers);
 }
 
 function text(res, status, body, headers = {}) {
-  res.writeHead(status, {
-    'Content-Type': 'text/plain; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-store',
-    ...headers,
-  });
-  res.end(body);
+  send(res, status, body, 'text/plain; charset=utf-8', headers);
 }
 
 async function readJson(req) {
@@ -221,14 +228,10 @@ export async function handleApi(req, res, { db }) {
 
       if (parts.length === 4 && parts[3] === 'export' && method === 'GET') {
         const { deck, csv, count } = exportDeck(db, deckId);
-        res.writeHead(200, {
-          'Content-Type': 'text/csv; charset=utf-8',
+        send(res, 200, csv, 'text/csv; charset=utf-8', {
           'Content-Disposition': `attachment; filename="memora-${slug(deck.name)}.csv"`,
-          'Content-Length': Buffer.byteLength(csv),
           'X-Card-Count': String(count),
-          'Cache-Control': 'no-store',
         });
-        res.end(csv);
         return true;
       }
     }
@@ -310,13 +313,9 @@ export async function handleApi(req, res, { db }) {
     if (parts.length === 2 && parts[1] === 'backup' && method === 'GET') {
       const payload = JSON.stringify(backup(db), null, 2);
       const date = new Date().toISOString().slice(0, 10);
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
+      send(res, 200, payload, 'application/json; charset=utf-8', {
         'Content-Disposition': `attachment; filename="memora-backup-${date}.json"`,
-        'Content-Length': Buffer.byteLength(payload),
-        'Cache-Control': 'no-store',
       });
-      res.end(payload);
       return true;
     }
     if (parts.length === 2 && parts[1] === 'restore' && method === 'POST') {

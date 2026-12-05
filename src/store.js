@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { schedule, previewIntervals, RATINGS, DEFAULT_EASE } from './scheduler.js';
 import { cardsToCsv } from './csv.js';
-import { DEFAULT_SETTINGS } from './db.js';
+import { DEFAULT_SETTINGS, cached } from './db.js';
 
 export const DAY_MS = 86_400_000;
 
@@ -48,22 +48,29 @@ function transaction(db, fn) {
 /* ------------------------------------------------------------------ decks */
 
 export function listDecks(db, now = Date.now()) {
-  return db
-    .prepare(
-      `SELECT d.id, d.name, d.description, d.color, d.created_at, d.updated_at,
-              COUNT(c.id) AS total,
-              COALESCE(SUM(CASE WHEN c.state != 'new' AND c.due <= ? THEN 1 ELSE 0 END), 0) AS due,
-              COALESCE(SUM(CASE WHEN c.state = 'new' THEN 1 ELSE 0 END), 0) AS new
-         FROM decks d
-         LEFT JOIN cards c ON c.deck_id = d.id
-        GROUP BY d.id
-        ORDER BY d.created_at ASC`,
-    )
-    .all(now);
+  // Aggregate the card table once, then join the small deck table. The
+  // previous LEFT JOIN + GROUP BY walked every card for every deck row.
+  return cached(
+    db,
+    `SELECT d.id, d.name, d.description, d.color, d.created_at, d.updated_at,
+            COALESCE(a.total, 0) AS total,
+            COALESCE(a.due, 0) AS due,
+            COALESCE(a.new, 0) AS new
+       FROM decks d
+       LEFT JOIN (
+         SELECT deck_id,
+                COUNT(*) AS total,
+                SUM(CASE WHEN state != 'new' AND due <= ? THEN 1 ELSE 0 END) AS due,
+                SUM(CASE WHEN state = 'new' THEN 1 ELSE 0 END) AS new
+           FROM cards
+          GROUP BY deck_id
+       ) a ON a.deck_id = d.id
+      ORDER BY d.created_at ASC`,
+  ).all(now);
 }
 
 export function getDeck(db, id) {
-  return db.prepare('SELECT * FROM decks WHERE id = ?').get(id) ?? null;
+  return cached(db, 'SELECT * FROM decks WHERE id = ?').get(id) ?? null;
 }
 
 export function requireDeck(db, id) {
@@ -74,7 +81,8 @@ export function requireDeck(db, id) {
 
 export function createDeck(db, { name, description = '', color = '#6366f1' }, now = Date.now()) {
   const id = randomUUID();
-  db.prepare(
+  cached(
+    db,
     'INSERT INTO decks (id, name, description, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
   ).run(id, name, description, color, now, now);
   return getDeck(db, id);
@@ -83,7 +91,7 @@ export function createDeck(db, { name, description = '', color = '#6366f1' }, no
 export function updateDeck(db, id, fields, now = Date.now()) {
   requireDeck(db, id);
   const deck = { ...getDeck(db, id), ...fields };
-  db.prepare('UPDATE decks SET name = ?, description = ?, color = ?, updated_at = ? WHERE id = ?').run(
+  cached(db, 'UPDATE decks SET name = ?, description = ?, color = ?, updated_at = ? WHERE id = ?').run(
     deck.name,
     deck.description,
     deck.color,
@@ -95,7 +103,7 @@ export function updateDeck(db, id, fields, now = Date.now()) {
 
 export function deleteDeck(db, id) {
   requireDeck(db, id);
-  db.prepare('DELETE FROM decks WHERE id = ?').run(id);
+  cached(db, 'DELETE FROM decks WHERE id = ?').run(id);
 }
 
 /* ------------------------------------------------------------------ cards */
@@ -107,15 +115,16 @@ export function listCards(db, deckId, { query = '', limit = 500, offset = 0 } = 
     ? 'deck_id = ? AND (front LIKE ? OR back LIKE ? OR tags LIKE ? OR notes LIKE ?)'
     : 'deck_id = ?';
   const params = query ? [deckId, like, like, like, like] : [deckId];
-  const total = db.prepare(`SELECT COUNT(*) AS count FROM cards WHERE ${where}`).get(...params).count;
-  const cards = db
-    .prepare(`SELECT * FROM cards WHERE ${where} ORDER BY created_at ASC LIMIT ? OFFSET ?`)
-    .all(...params, limit, offset);
+  const total = cached(db, `SELECT COUNT(*) AS count FROM cards WHERE ${where}`).get(...params).count;
+  const cards = cached(
+    db,
+    `SELECT * FROM cards WHERE ${where} ORDER BY created_at ASC LIMIT ? OFFSET ?`,
+  ).all(...params, limit, offset);
   return { cards, total };
 }
 
 export function getCard(db, id) {
-  return db.prepare('SELECT * FROM cards WHERE id = ?').get(id) ?? null;
+  return cached(db, 'SELECT * FROM cards WHERE id = ?').get(id) ?? null;
 }
 
 export function requireCard(db, id) {
@@ -127,7 +136,8 @@ export function requireCard(db, id) {
 export function createCard(db, deckId, { front, back, notes = '', tags = '' }, now = Date.now()) {
   requireDeck(db, deckId);
   const id = randomUUID();
-  db.prepare(
+  cached(
+    db,
     `INSERT INTO cards (id, deck_id, front, back, notes, tags, state, due, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`,
   ).run(id, deckId, front, back, notes, tags, now, now, now);
@@ -138,14 +148,16 @@ export function updateCard(db, id, fields, now = Date.now()) {
   const card = requireCard(db, id);
   const next = { ...card, ...fields };
   if (fields.reset) {
-    db.prepare(
+    cached(
+      db,
       `UPDATE cards SET front = ?, back = ?, notes = ?, tags = ?, state = 'new', learning_step = 0,
               interval_days = 0, ease = ?, due = ?, reps = 0, lapses = 0, introduced_at = NULL,
               last_reviewed_at = NULL, updated_at = ?
         WHERE id = ?`,
     ).run(next.front, next.back, next.notes, next.tags, DEFAULT_EASE, now, now, id);
   } else {
-    db.prepare(
+    cached(
+      db,
       'UPDATE cards SET front = ?, back = ?, notes = ?, tags = ?, updated_at = ? WHERE id = ?',
     ).run(next.front, next.back, next.notes, next.tags, now, id);
   }
@@ -154,17 +166,17 @@ export function updateCard(db, id, fields, now = Date.now()) {
 
 export function deleteCard(db, id) {
   requireCard(db, id);
-  db.prepare('DELETE FROM cards WHERE id = ?').run(id);
+  cached(db, 'DELETE FROM cards WHERE id = ?').run(id);
 }
 
 export function countCards(db) {
-  return db.prepare('SELECT COUNT(*) AS count FROM cards').get().count;
+  return cached(db, 'SELECT COUNT(*) AS count FROM cards').get().count;
 }
 
 /* --------------------------------------------------------------- settings */
 
 export function getSettings(db) {
-  const rows = db.prepare('SELECT key, value FROM settings').all();
+  const rows = cached(db, 'SELECT key, value FROM settings').all();
   const settings = { ...DEFAULT_SETTINGS };
   for (const row of rows) {
     const numeric = Number(row.value);
@@ -186,7 +198,8 @@ export function updateSettings(db, fields) {
         throw new StoreError(`${key} must be a non-negative integer.`);
       }
       const max = key === 'new_per_day' ? 500 : 5000;
-      db.prepare(
+      cached(
+        db,
         'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       ).run(key, String(Math.min(max, value)));
     }
@@ -201,51 +214,58 @@ export function getQueue(db, { deckId = null, limit = 60, now = Date.now() } = {
   const settings = getSettings(db);
   const today = startOfDay(now);
 
-  const introducedToday = db
-    .prepare('SELECT COUNT(*) AS count FROM cards WHERE introduced_at >= ?')
-    .get(today).count;
-  const reviewsToday = db
-    .prepare('SELECT COUNT(*) AS count FROM reviews WHERE reviewed_at >= ?')
-    .get(today).count;
-
-  const newBudget = Math.max(0, settings.new_per_day - introducedToday);
-  const reviewBudget = Math.max(0, settings.max_reviews_per_day - reviewsToday);
-  const budget = Math.min(limit, reviewBudget);
-
   const scope = deckId ? 'AND c.deck_id = ?' : '';
   const scopeParams = deckId ? [deckId] : [];
 
-  const dueCards = db
-    .prepare(
-      `SELECT c.*, d.name AS deck_name, d.color AS deck_color
-         FROM cards c JOIN decks d ON d.id = c.deck_id
-        WHERE c.state != 'new' AND c.due <= ? ${scope}
-        ORDER BY CASE WHEN c.state IN ('learning','relearning') THEN 0 ELSE 1 END,
-                 c.due ASC
-        LIMIT ?`,
-    )
-    .all(now, ...scopeParams, budget);
+  // One statement for the four counters that used to cost four round trips.
+  const counts = cached(
+    db,
+    `SELECT
+       (SELECT COUNT(*) FROM cards WHERE introduced_at >= ?) AS introduced_today,
+       (SELECT COUNT(*) FROM reviews WHERE reviewed_day = ?) AS reviews_today,
+       (SELECT COUNT(*) FROM cards c WHERE c.state != 'new' AND c.due <= ? ${scope}) AS due_total,
+       (SELECT COUNT(*) FROM cards c WHERE c.state = 'new' ${scope}) AS new_total`,
+  ).get(today, dayKey(today), now, ...scopeParams, ...scopeParams);
+
+  const newBudget = Math.max(0, settings.new_per_day - counts.introduced_today);
+  const reviewBudget = Math.max(0, settings.max_reviews_per_day - counts.reviews_today);
+  const budget = Math.min(limit, reviewBudget);
+
+  const selectCard = `SELECT c.*, d.name AS deck_name, d.color AS deck_color
+     FROM cards c JOIN decks d ON d.id = c.deck_id
+    WHERE `;
+
+  // Learning and relearning cards come first, then due reviews. Splitting the
+  // two lets SQLite walk the (state, due) index instead of sorting every due
+  // card in the library on each session start.
+  const learningCards =
+    budget > 0
+      ? cached(
+          db,
+          `${selectCard}c.state IN ('learning','relearning') AND c.due <= ? ${scope}
+            ORDER BY c.due ASC LIMIT ?`,
+        ).all(now, ...scopeParams, budget)
+      : [];
+
+  let dueCards = learningCards;
+  if (learningCards.length < budget) {
+    const reviewCards = cached(
+      db,
+      `${selectCard}c.state = 'review' AND c.due <= ? ${scope}
+        ORDER BY c.due ASC LIMIT ?`,
+    ).all(now, ...scopeParams, budget - learningCards.length);
+    dueCards = [...learningCards, ...reviewCards];
+  }
 
   const remaining = Math.max(0, budget - dueCards.length);
   const newCards =
     remaining > 0 && newBudget > 0
-      ? db
-          .prepare(
-            `SELECT c.*, d.name AS deck_name, d.color AS deck_color
-               FROM cards c JOIN decks d ON d.id = c.deck_id
-              WHERE c.state = 'new' ${scope}
-              ORDER BY c.created_at ASC
-              LIMIT ?`,
-          )
-          .all(...scopeParams, Math.min(remaining, newBudget))
+      ? cached(
+          db,
+          `${selectCard}c.state = 'new' ${scope}
+            ORDER BY c.created_at ASC LIMIT ?`,
+        ).all(...scopeParams, Math.min(remaining, newBudget))
       : [];
-
-  const dueTotal = db
-    .prepare(`SELECT COUNT(*) AS count FROM cards c WHERE c.state != 'new' AND c.due <= ? ${scope}`)
-    .get(now, ...scopeParams).count;
-  const newTotal = db
-    .prepare(`SELECT COUNT(*) AS count FROM cards c WHERE c.state = 'new' ${scope}`)
-    .get(...scopeParams).count;
 
   const cards = [...dueCards, ...newCards].map((card) => ({
     ...card,
@@ -255,11 +275,11 @@ export function getQueue(db, { deckId = null, limit = 60, now = Date.now() } = {
   return {
     cards,
     counts: {
-      due: dueTotal,
-      new: newTotal,
-      introducedToday,
-      reviewsToday,
-      newRemaining: Math.max(0, Math.min(newBudget, newTotal)),
+      due: counts.due_total,
+      new: counts.new_total,
+      introducedToday: counts.introduced_today,
+      reviewsToday: counts.reviews_today,
+      newRemaining: Math.max(0, Math.min(newBudget, counts.new_total)),
       reviewRemaining: reviewBudget,
     },
     settings,
@@ -280,17 +300,19 @@ export function reviewCard(db, cardId, rating, { now = Date.now(), durationMs = 
     : null;
 
   transaction(db, () => {
-    db.prepare(
+    cached(
+      db,
       `INSERT INTO reviews
-         (id, card_id, deck_id, rating, reviewed_at, duration_ms, prev_card,
+         (id, card_id, deck_id, rating, reviewed_at, reviewed_day, duration_ms, prev_card,
           prev_due, next_due, prev_interval_days, next_interval_days)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       reviewId,
       card.id,
       card.deck_id,
       rating,
       now,
+      dayKey(now),
       duration,
       JSON.stringify(card),
       card.due,
@@ -299,7 +321,8 @@ export function reviewCard(db, cardId, rating, { now = Date.now(), durationMs = 
       next.interval_days,
     );
 
-    db.prepare(
+    cached(
+      db,
       `UPDATE cards
           SET state = ?, learning_step = ?, interval_days = ?, ease = ?, due = ?,
               reps = ?, lapses = ?, introduced_at = ?, last_reviewed_at = ?, updated_at = ?
@@ -333,19 +356,21 @@ export function reviewCard(db, cardId, rating, { now = Date.now(), durationMs = 
 }
 
 export function undoReview(db, reviewId, now = Date.now()) {
-  const review = db.prepare('SELECT * FROM reviews WHERE id = ?').get(reviewId);
+  const review = cached(db, 'SELECT * FROM reviews WHERE id = ?').get(reviewId);
   if (!review) throw new StoreError('Review not found.', 404, 'not_found');
 
-  const latest = db
-    .prepare('SELECT id FROM reviews WHERE card_id = ? ORDER BY reviewed_at DESC, rowid DESC LIMIT 1')
-    .get(review.card_id);
+  const latest = cached(
+    db,
+    'SELECT id FROM reviews WHERE card_id = ? ORDER BY reviewed_at DESC, rowid DESC LIMIT 1',
+  ).get(review.card_id);
   if (!latest || latest.id !== reviewId) {
     throw new StoreError('Only the most recent review can be undone.', 409, 'conflict');
   }
 
   const prev = JSON.parse(review.prev_card);
   transaction(db, () => {
-    db.prepare(
+    cached(
+      db,
       `UPDATE cards
           SET state = ?, learning_step = ?, interval_days = ?, ease = ?, due = ?,
               reps = ?, lapses = ?, introduced_at = ?, last_reviewed_at = ?, updated_at = ?
@@ -363,7 +388,7 @@ export function undoReview(db, reviewId, now = Date.now()) {
       now,
       review.card_id,
     );
-    db.prepare('DELETE FROM reviews WHERE id = ?').run(reviewId);
+    cached(db, 'DELETE FROM reviews WHERE id = ?').run(reviewId);
   });
 
   return getCard(db, review.card_id);
@@ -376,52 +401,55 @@ export function getStats(db, now = Date.now()) {
   const today = startOfDay(now);
   const last30 = addDays(today, -29);
   const last90 = addDays(today, -89);
+  const last400 = addDays(today, -399);
 
-  const totals = db
-    .prepare(
-      `SELECT
-         (SELECT COUNT(*) FROM decks) AS decks,
-         (SELECT COUNT(*) FROM cards) AS cards,
-         (SELECT COUNT(*) FROM reviews) AS reviews`,
-    )
-    .get();
+  // Totals, today's activity and the due counters in one round trip.
+  const row = cached(
+    db,
+    `SELECT
+       (SELECT COUNT(*) FROM decks) AS decks,
+       (SELECT COUNT(*) FROM cards) AS cards,
+       (SELECT COUNT(*) FROM reviews) AS reviews,
+       (SELECT COUNT(*) FROM reviews WHERE reviewed_day = ?) AS reviews_today,
+       (SELECT COUNT(*) FROM cards WHERE introduced_at >= ?) AS new_cards_today,
+       (SELECT COUNT(*) FROM cards WHERE state != 'new' AND due <= ?) AS due,
+       (SELECT COUNT(*) FROM cards WHERE state = 'new') AS new_total,
+       (SELECT MIN(due) FROM cards WHERE state != 'new' AND due > ?) AS next_due`,
+  ).get(dayKey(today), today, now, now);
 
-  const todayRow = db
-    .prepare(
-      `SELECT
-         (SELECT COUNT(*) FROM reviews WHERE reviewed_at >= ?) AS reviews,
-         (SELECT COUNT(*) FROM cards WHERE introduced_at >= ?) AS new_cards`,
-    )
-    .get(today, today);
-
-  const dueRow = db
-    .prepare(
-      `SELECT
-         (SELECT COUNT(*) FROM cards WHERE state != 'new' AND due <= ?) AS due,
-         (SELECT COUNT(*) FROM cards WHERE state = 'new') AS new_total,
-         (SELECT MIN(due) FROM cards WHERE state != 'new' AND due > ?) AS next_due`,
-    )
-    .get(now, now);
-
-  const ratingRows = db
-    .prepare(
-      `SELECT rating, COUNT(*) AS count FROM reviews WHERE reviewed_at >= ? GROUP BY rating`,
-    )
-    .all(last30);
+  // Group by the stored local day key. This returns one row per day instead
+  // of a JavaScript pass over every review and per-row `strftime(...)`.
+  const last30Key = dayKey(last30);
   const ratings30 = { 1: 0, 2: 0, 3: 0, 4: 0 };
-  for (const row of ratingRows) ratings30[row.rating] = row.count;
-  const rated30 = Object.values(ratings30).reduce((sum, value) => sum + value, 0);
-  const retention30 = rated30 === 0 ? null : Math.round(((rated30 - ratings30[1]) / rated30) * 100);
+  const daily = new Map();
+  let rated30 = 0;
 
-  const dailyRows = db
-    .prepare(
-      `SELECT strftime('%Y-%m-%d', reviewed_at / 1000, 'unixepoch', 'localtime') AS date,
-              COUNT(*) AS count
-         FROM reviews WHERE reviewed_at >= ?
-        GROUP BY date ORDER BY date ASC`,
-    )
-    .all(last90);
-  const daily = new Map(dailyRows.map((row) => [row.date, row.count]));
+  const rows = cached(
+    db,
+    `SELECT reviewed_day AS date, COUNT(*) AS count,
+            SUM(CASE WHEN rating = 1 THEN 1 ELSE 0 END) AS r1,
+            SUM(CASE WHEN rating = 2 THEN 1 ELSE 0 END) AS r2,
+            SUM(CASE WHEN rating = 3 THEN 1 ELSE 0 END) AS r3,
+            SUM(CASE WHEN rating = 4 THEN 1 ELSE 0 END) AS r4
+       FROM reviews
+      WHERE reviewed_day >= ? AND reviewed_day <= ?
+      GROUP BY reviewed_day
+      ORDER BY reviewed_day ASC`,
+  ).all(dayKey(last400), dayKey(today));
+
+  for (const row of rows) {
+    daily.set(row.date, row.count);
+    if (row.date >= last30Key) {
+      ratings30[1] += row.r1;
+      ratings30[2] += row.r2;
+      ratings30[3] += row.r3;
+      ratings30[4] += row.r4;
+      rated30 += row.count;
+    }
+  }
+
+  const retention30 =
+    rated30 === 0 ? null : Math.round(((rated30 - ratings30[1]) / rated30) * 100);
 
   const heatmap = [];
   for (let i = 0; i < 90; i += 1) {
@@ -430,39 +458,30 @@ export function getStats(db, now = Date.now()) {
   }
 
   // Streak: consecutive days with at least one review, ending today or yesterday.
-  const reviewedDays = new Set(
-    db
-      .prepare(
-        `SELECT DISTINCT strftime('%Y-%m-%d', reviewed_at / 1000, 'unixepoch', 'localtime') AS date
-           FROM reviews ORDER BY date DESC LIMIT 400`,
-      )
-      .all()
-      .map((row) => row.date),
-  );
   let streak = 0;
   let cursor = today;
-  if (!reviewedDays.has(dayKey(today))) cursor = addDays(today, -1);
-  while (reviewedDays.has(dayKey(cursor))) {
+  if (!daily.has(dayKey(today))) cursor = addDays(today, -1);
+  while (daily.has(dayKey(cursor))) {
     streak += 1;
     cursor = addDays(cursor, -1);
   }
 
   return {
     totals: {
-      decks: totals.decks,
-      cards: totals.cards,
-      reviews: totals.reviews,
+      decks: row.decks,
+      cards: row.cards,
+      reviews: row.reviews,
     },
     today: {
-      reviews: todayRow.reviews,
-      newCards: todayRow.new_cards,
+      reviews: row.reviews_today,
+      newCards: row.new_cards_today,
       goal: settings.max_reviews_per_day,
     },
     due: {
-      now: dueRow.due,
-      newTotal: dueRow.new_total,
-      newAvailable: Math.max(0, Math.min(settings.new_per_day - todayRow.new_cards, dueRow.new_total)),
-      nextDue: dueRow.next_due,
+      now: row.due,
+      newTotal: row.new_total,
+      newAvailable: Math.max(0, Math.min(settings.new_per_day - row.new_cards_today, row.new_total)),
+      nextDue: row.next_due,
     },
     streak,
     retention30,
@@ -480,7 +499,8 @@ export function importCards(db, deckId, drafts, now = Date.now()) {
     throw new StoreError('No valid cards found to import.');
   }
   return transaction(db, () => {
-    const insert = db.prepare(
+    const insert = cached(
+      db,
       `INSERT INTO cards (id, deck_id, front, back, notes, tags, state, due, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`,
     );
@@ -503,9 +523,10 @@ export function importCards(db, deckId, drafts, now = Date.now()) {
 
 export function exportDeck(db, deckId, now = Date.now()) {
   const deck = requireDeck(db, deckId);
-  const cards = db
-    .prepare('SELECT * FROM cards WHERE deck_id = ? ORDER BY created_at ASC')
-    .all(deckId);
+  const cards = cached(
+    db,
+    'SELECT * FROM cards WHERE deck_id = ? ORDER BY created_at ASC',
+  ).all(deckId);
   return { deck, csv: cardsToCsv(cards), count: cards.length };
 }
 
@@ -514,8 +535,8 @@ export function backup(db) {
     app: 'memora',
     version: 1,
     exportedAt: new Date().toISOString(),
-    decks: db.prepare('SELECT * FROM decks ORDER BY created_at ASC').all(),
-    cards: db.prepare('SELECT * FROM cards ORDER BY created_at ASC').all(),
+    decks: cached(db, 'SELECT * FROM decks ORDER BY created_at ASC').all(),
+    cards: cached(db, 'SELECT * FROM cards ORDER BY created_at ASC').all(),
     settings: getSettings(db),
   };
 }
@@ -551,8 +572,9 @@ export function restore(db, data, now = Date.now()) {
   }
 
   transaction(db, () => {
-    db.prepare('DELETE FROM decks').run();
-    const insertDeck = db.prepare(
+    cached(db, 'DELETE FROM decks').run();
+    const insertDeck = cached(
+      db,
       'INSERT INTO decks (id, name, description, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
     );
     const safeColor = (value) =>
@@ -567,7 +589,8 @@ export function restore(db, data, now = Date.now()) {
         Number(deck.updated_at) || now,
       );
     }
-    const insertCard = db.prepare(
+    const insertCard = cached(
+      db,
       `INSERT INTO cards
          (id, deck_id, front, back, notes, tags, state, learning_step, interval_days, ease,
           due, reps, lapses, introduced_at, last_reviewed_at, created_at, updated_at)
@@ -596,7 +619,8 @@ export function restore(db, data, now = Date.now()) {
       );
     }
     if (data.settings) {
-      const update = db.prepare(
+      const update = cached(
+        db,
         'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       );
       const limits = {

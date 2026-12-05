@@ -37,6 +37,7 @@ Built as a real-world answer to a real-world problem: people spend hours re-read
 - [CSV format](#csv-format)
 - [Project structure](#project-structure)
 - [Testing](#testing)
+- [Performance](#performance)
 - [Deployment notes](#deployment-notes)
 - [Privacy and security](#privacy-and-security)
 - [Roadmap](#roadmap)
@@ -250,8 +251,9 @@ memora/
 │   ├── csv.js                CSV parser/serialiser
 │   ├── db.js                 schema, defaults, demo decks
 │   └── static.js             safe static file server with SPA fallback
-├── test/                     scheduler, CSV and API integration tests
+├── test/                     scheduler, CSV, API, static and migration tests
 ├── scripts/ui-smoke.mjs      boots the client in linkedom against a server
+├── scripts/bench.mjs         large-library benchmark for the hot data paths
 ├── docs/                     readme logo assets
 ├── data/                     SQLite database (gitignored)
 └── Dockerfile
@@ -260,14 +262,42 @@ memora/
 ## Testing
 
 ```bash
-pnpm test        # 36 unit + integration tests (node:test)
+pnpm test        # 44 unit + integration tests (node:test)
 pnpm check       # syntax-check the server and client bundles
 pnpm smoke       # full UI boot + study flow against a running server
+pnpm bench       # hot-path timings on a 20k-card / 50k-review library
 ```
 
-`pnpm test` covers every scheduler transition, CSV edge cases, and the HTTP API end to end: CRUD, validation, daily limits, queueing, review/undo, stats, settings, import/export and backup/restore.
+`pnpm test` covers every scheduler transition, CSV edge cases, and the HTTP API end to end: CRUD, validation, daily limits, queueing, review/undo, stats, settings, import/export and backup/restore. It also checks static ETags, gzip/brotli negotiation, 304 responses, path traversal and the v1.0 → v1.1 database migration.
 
 The UI smoke test uses [linkedom](https://github.com/WebReflection/linkedom) as a lightweight DOM. Start the server first, then run `pnpm smoke`.
+
+## Performance
+
+The hot paths are benchmarked against **20,000 cards and 50,000 reviews** with `pnpm bench` (Node 26, Android/Linux). Times are per call; lower is better.
+
+| Operation | Before | After | Gain |
+| --- | ---: | ---: | ---: |
+| `listDecks()` | 64.9 ms | 8.2 ms | **7.9×** |
+| `getQueue()` — all decks | 23.1 ms | 2.5 ms | **9.2×** |
+| `getQueue()` — one deck | 12.2 ms | 0.31 ms | **39×** |
+| `getStats()` | 167.3 ms | 29.6 ms | **5.7×** |
+| `listCards()` — search | 11.1 ms | 5.6 ms | **2×** |
+| `reviewCard()` — write | 1.59 ms | 0.53 ms | **3×** |
+
+What changed:
+
+- **Covering indexes** for the deck list, queue, streak and undo lookups; redundant single-column indexes removed.
+- **One-pass deck aggregation** instead of walking every card once per deck.
+- **Queue queries split by state**, so SQLite walks `(state, due)` in order instead of sorting every due card on each session start.
+- **Prepared-statement cache** per connection — no SQL compilation on repeat requests.
+- **Stored local day key** (`reviewed_day`) on reviews, with an automatic backfill migration. Statistics aggregate ~400 day rows instead of running `strftime(..., 'localtime')` over every review twice.
+- **SQLite tuning**: WAL, `synchronous=NORMAL`, in-memory temp store, 16 MB page cache, and `PRAGMA optimize` on shutdown.
+- **HTTP compression**: Brotli/gzip for static assets and large API payloads. The first-load shell drops from ~108 KB to ~24 KB.
+- **ETag revalidation**: repeat visits get `304 Not Modified` instead of retransferring the CSS, JS and HTML.
+- **Long-list rendering**: `content-visibility: auto` lets the browser skip off-screen card rows in large decks.
+
+The database migration is automatic: Memora 1.1 opens a 1.0 database, adds `reviewed_day`, backfills it, and creates the new indexes on first start.
 
 ## Deployment notes
 

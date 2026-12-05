@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS reviews (
   deck_id TEXT NOT NULL,
   rating INTEGER NOT NULL,
   reviewed_at INTEGER NOT NULL,
+  reviewed_day TEXT,
   duration_ms INTEGER,
   prev_card TEXT NOT NULL,
   prev_due INTEGER NOT NULL,
@@ -57,12 +58,55 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
+-- Covering indexes for the deck list, study queue and statistics screens.
+CREATE INDEX IF NOT EXISTS idx_cards_deck_state_due ON cards(deck_id, state, due);
+CREATE INDEX IF NOT EXISTS idx_cards_state_due ON cards(state, due);
 CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due);
-CREATE INDEX IF NOT EXISTS idx_cards_state ON cards(state);
-CREATE INDEX IF NOT EXISTS idx_reviews_card ON reviews(card_id);
-CREATE INDEX IF NOT EXISTS idx_reviews_date ON reviews(reviewed_at);
+CREATE INDEX IF NOT EXISTS idx_cards_introduced ON cards(introduced_at);
+CREATE INDEX IF NOT EXISTS idx_decks_created ON decks(created_at);
+CREATE INDEX IF NOT EXISTS idx_reviews_date_rating ON reviews(reviewed_at, rating);
+CREATE INDEX IF NOT EXISTS idx_reviews_card_date ON reviews(card_id, reviewed_at DESC);
+
+-- Superseded by the composite indexes above.
+DROP INDEX IF EXISTS idx_cards_deck;
+DROP INDEX IF EXISTS idx_cards_state;
+DROP INDEX IF EXISTS idx_reviews_card;
+DROP INDEX IF EXISTS idx_reviews_date;
 `;
+
+const STATEMENTS = new WeakMap();
+
+/**
+ * Cache prepared statements per connection. Preparing the same SQL on every
+ * request shows up clearly on the queue and statistics endpoints.
+ */
+export function cached(db, sql) {
+  let statements = STATEMENTS.get(db);
+  if (!statements) {
+    statements = new Map();
+    STATEMENTS.set(db, statements);
+  }
+  let statement = statements.get(sql);
+  if (!statement) {
+    statement = db.prepare(sql);
+    statements.set(sql, statement);
+  }
+  return statement;
+}
+
+/** Add the review-day column and index to databases created before v1.1. */
+function ensureReviewDay(db) {
+  const columns = db.prepare('PRAGMA table_info(reviews)').all();
+  if (!columns.some((column) => column.name === 'reviewed_day')) {
+    db.exec('ALTER TABLE reviews ADD COLUMN reviewed_day TEXT;');
+    db.exec(
+      `UPDATE reviews
+          SET reviewed_day = strftime('%Y-%m-%d', reviewed_at / 1000, 'unixepoch', 'localtime')
+        WHERE reviewed_day IS NULL`,
+    );
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_reviews_day_rating ON reviews(reviewed_day, rating);');
+}
 
 /** Open a database, create the schema, apply defaults and optionally seed. */
 export function openDb(file, { seed = true } = {}) {
@@ -72,13 +116,20 @@ export function openDb(file, { seed = true } = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA synchronous = NORMAL;');
+  db.exec('PRAGMA temp_store = MEMORY;');
+  db.exec('PRAGMA cache_size = -16000;');
   if (file !== ':memory:') {
     db.exec('PRAGMA journal_mode = WAL;');
   }
   db.exec(SCHEMA);
+  ensureReviewDay(db);
 
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
-    db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(key, String(value));
+    cached(db, 'INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(
+      key,
+      String(value),
+    );
   }
 
   if (seed) seedIfEmpty(db);
