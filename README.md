@@ -127,6 +127,13 @@ Only do this on a trusted network. Memora has no login.
 | `MEMORA_SEED` | `1` | Set to `0` to skip demo decks |
 | `MEMORA_PASSWORD` | *(unset)* | Enable HTTP Basic auth for the whole app |
 
+Memora reads `.env.local` from the project root at startup (existing environment variables win):
+```bash
+cp .env.example .env.local
+# edit MEMORA_PASSWORD, then:
+node src/server.js
+```
+
 ### Reset the demo data
 
 ```bash
@@ -266,7 +273,7 @@ memora/
 ## Testing
 
 ```bash
-pnpm test        # 49 unit + integration tests (node:test)
+pnpm test        # 51 unit + integration tests (node:test)
 pnpm check       # syntax-check the server and client bundles
 pnpm smoke       # full UI boot + study flow against a running server
 pnpm bench       # hot-path timings on a 20k-card / 50k-review library

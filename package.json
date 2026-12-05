@@ -13,7 +13,7 @@
     "start:lan": "HOST=0.0.0.0 node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node --test test/",
-    "check": "node --check src/server.js && node --check src/app.js && node --check src/api.js && node --check src/store.js && node --check src/scheduler.js && node --check src/csv.js && node --check src/db.js && node --check src/static.js && node --check public/js/app.js && node --check public/sw.js",
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/api.js && node --check src/store.js && node --check src/scheduler.js && node --check src/csv.js && node --check src/db.js && node --check src/static.js && node --check src/env.js && node --check public/js/app.js && node --check public/sw.js",
     "smoke": "node scripts/ui-smoke.mjs",
     "bench": "node scripts/bench.mjs",
     "public": "bash scripts/serve-public.sh"

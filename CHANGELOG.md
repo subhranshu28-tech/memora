@@ -9,6 +9,7 @@ All notable changes to Memora are documented here. The format follows
 ### Added
 
 - Optional HTTP Basic auth via `MEMORA_PASSWORD`, applied to the UI, API, static assets and service worker, with constant-time password comparison.
+- `.env.local` is loaded automatically at startup, so `node src/server.js` and `pnpm public` share the same local password.
 - `scripts/serve-public.sh` (`pnpm public`) for a temporary Cloudflare quick tunnel, including the Android/Termux `proot` resolver workaround.
 - `deploy/cloudflared.yml.example` for a stable named tunnel on a custom domain.
 - "Putting it online" guide covering DigitalPlat names, Cloudflare DNS and tunnel setup.

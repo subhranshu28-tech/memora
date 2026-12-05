@@ -1,5 +1,10 @@
 import { createServer } from 'node:http';
-import { createApp, DEFAULT_DB } from './app.js';
+import { join } from 'node:path';
+import { createApp, DEFAULT_DB, PROJECT_ROOT } from './app.js';
+import { loadEnvFile } from './env.js';
+
+// Load gitignored local settings before reading process.env below.
+loadEnvFile(join(PROJECT_ROOT, '.env.local'));
 
 const port = Number(process.env.PORT ?? 4321);
 const host = process.env.HOST ?? '127.0.0.1';
