@@ -8,3 +8,7 @@ coverage/
 # Cloudflare Tunnel credentials and local config
 deploy/cloudflared.yml
 *.pem
+
+# Local secrets
+.env.local
+.env

@@ -309,8 +309,11 @@ The database migration is automatic: Memora 1.1 opens a 1.0 database, adds `revi
 Memora is single-user and ships without accounts, so **set a password before exposing it**:
 
 ```bash
-MEMORA_PASSWORD='a long random passphrase' node src/server.js
+cp .env.example .env.local   # then set a long MEMORA_PASSWORD
+node src/server.js
 ```
+
+`pnpm public` and the examples below read `.env.local` automatically when `MEMORA_PASSWORD` is not already set. The file is gitignored.
 
 Every route — UI, API, icons, service worker — then sits behind HTTP Basic auth. Browsers remember the credentials after the first prompt. Use a password manager and a long passphrase.
 

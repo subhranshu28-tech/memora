@@ -13,6 +13,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIND="${BIND:-127.0.0.1}"
 PORT="${PORT:-4321}"
 
+# Fall back to the gitignored local secrets file.
+if [[ -z "${MEMORA_PASSWORD:-}" && -f "$ROOT/.env.local" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$ROOT/.env.local"
+  set +a
+fi
+
 if [[ -z "${MEMORA_PASSWORD:-}" ]]; then
   echo "Refusing to expose Memora without a password." >&2
   echo "Run: MEMORA_PASSWORD='a long passphrase' $0" >&2
